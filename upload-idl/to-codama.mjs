@@ -30,7 +30,10 @@ try {
         }
     };
     const idl = readJson(values.idl);
-    const overrides = values.overrides ? readJson(values.overrides) : undefined;
+    // An empty path is a caller's mistake, not "no overrides": converting
+    // without them would publish the IDL the overrides exist to correct.
+    if (values.overrides === '') throw new Error('--overrides needs a path');
+    const overrides = values.overrides !== undefined ? readJson(values.overrides) : undefined;
     const { format, content, overridden } = convertIdl(idl, { programId: values['program-id'], overrides });
     // Compact: every byte of the IDL is paid for in rent.
     const json = JSON.stringify(content);

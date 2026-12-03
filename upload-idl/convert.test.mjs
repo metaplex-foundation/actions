@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -307,4 +307,16 @@ test('the CLI fails with a workflow error annotation on overrides that are not J
     );
     assert.equal(result.status, 1);
     assert.match(result.stdout, /^::error::.*bad\.json/m);
+});
+
+test('the CLI rejects an empty overrides path instead of converting without overrides', () => {
+    const out = join(mkdtempSync(join(tmpdir(), 'upload-idl-')), 'idl.json');
+    const result = spawnSync(
+        process.execPath,
+        [join(here, 'to-codama.mjs'), '--idl', fixturePath('shank-events.json'), '--overrides=', '--out', out],
+        { encoding: 'utf8' },
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /^::error::--overrides needs a path$/m);
+    assert.equal(existsSync(out), false);
 });
