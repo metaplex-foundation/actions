@@ -9,6 +9,11 @@ name: Upload IDL
 # anything else with Anchor discriminators, which a Shank program does not
 # use. Anchor IDLs are uploaded as they are.
 #
+# A Shank IDL cannot describe an instruction whose wire discriminator is not
+# its position in the enum, or whose payload depends on a tag byte (self-CPI
+# events). `.github/idl-overrides/<program>.json` in the calling repository
+# corrects those in the converted IDL: see upload-idl/convert.mjs.
+#
 # Only the program's upgrade authority can write the canonical account, so
 # the upload follows the cluster's deploy type in `.github/programs.json`:
 #
@@ -100,11 +105,13 @@ jobs:
           # Deploy targets and host tool pins come from the revision this
           # workflow was dispatched from, not from git_ref: a release tag cut
           # before programs.json existed must still work. Only the IDL comes
-          # from git_ref.
+          # from git_ref. The IDL overrides come from here too: they correct
+          # how an IDL is published, and a release cannot be given one later.
           ref: ${{ github.sha }}
           sparse-checkout: |
             .github/programs.json
             .github/.env
+            .github/idl-overrides/
           sparse-checkout-cone-mode: false
           path: .mpl-caller
           persist-credentials: false
@@ -203,21 +210,30 @@ jobs:
         shell: bash
         working-directory: .mpl-actions/upload-idl
         # The lockfile pins the converter, the Program Metadata CLI and every
-        # transitive dependency; nothing here needs an install script.
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        # transitive dependency; nothing here needs an install script. The
+        # development dependencies are only for the tests.
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
       - name: Convert the IDL
         id: convert
         shell: bash
         env:
           SOURCE: ${{ steps.idl.outputs.source }}
+          PROGRAM: ${{ inputs.program }}
           PROGRAM_ID: ${{ steps.plan.outputs.program_id }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/upload-idl"
           FILE="$RUNNER_TEMP/upload-idl/$(basename "$SOURCE")"
-          node .mpl-actions/upload-idl/to-codama.mjs --idl "$SOURCE" --program-id "$PROGRAM_ID" --out "$FILE" | tee "$RUNNER_TEMP/upload-idl/convert.log"
-          grep -E '^(format|zlib_bytes)=' "$RUNNER_TEMP/upload-idl/convert.log" >> "$GITHUB_OUTPUT"
+          ARGS=(--idl "$SOURCE" --program-id "$PROGRAM_ID" --out "$FILE")
+          # Data only: the converter lays these over the converted IDL and
+          # never runs anything from the repository.
+          OVERRIDES=".mpl-caller/.github/idl-overrides/$PROGRAM.json"
+          if [ -f "$OVERRIDES" ]; then
+            ARGS+=(--overrides "$OVERRIDES")
+          fi
+          node .mpl-actions/upload-idl/to-codama.mjs "${ARGS[@]}" | tee "$RUNNER_TEMP/upload-idl/convert.log"
+          grep -E '^(format|zlib_bytes|overrides)=' "$RUNNER_TEMP/upload-idl/convert.log" >> "$GITHUB_OUTPUT"
           echo "file=$FILE" >> "$GITHUB_OUTPUT"
 
       - name: Upload the converted IDL
@@ -364,6 +380,7 @@ jobs:
           SOURCE: ${{ steps.idl.outputs.source }}
           FORMAT: ${{ steps.convert.outputs.format }}
           ZLIB_BYTES: ${{ steps.convert.outputs.zlib_bytes }}
+          OVERRIDES: ${{ steps.convert.outputs.overrides }}
           EXISTS: ${{ steps.compare.outputs.exists }}
           CHANGED: ${{ steps.compare.outputs.changed }}
           RENT_SOL: ${{ steps.compare.outputs.rent_sol }}
@@ -379,6 +396,9 @@ jobs:
             echo "| Program | [\`$PROGRAM_ID\`](https://explorer.solana.com/address/$PROGRAM_ID$QUERY) |"
             echo "| Source | \`${SOURCE:-not found}\` at \`$GIT_REF\` |"
             echo "| Uploaded as | ${FORMAT:-unknown}${ZLIB_BYTES:+, $ZLIB_BYTES bytes compressed} |"
+            if [ -n "${OVERRIDES:-}" ]; then
+              echo "| Overridden instructions | \`${OVERRIDES//,/\`, \`}\` (\`.github/idl-overrides/$PROGRAM.json\`) |"
+            fi
             echo "| Rent | ${RENT_SOL:+about $RENT_SOL SOL} |"
             echo "| On chain before this run | $([ "${EXISTS:-}" = "true" ] && echo "an IDL" || echo "no IDL")$([ "${CHANGED:-}" = "false" ] && echo ", identical") |"
             echo

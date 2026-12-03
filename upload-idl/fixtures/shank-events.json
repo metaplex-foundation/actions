@@ -1,0 +1,44 @@
+{
+  "version": "0.1.0",
+  "name": "mpl_events",
+  "instructions": [
+    {
+      "name": "Swap",
+      "accounts": [{ "name": "pool", "isMut": true, "isSigner": false }],
+      "args": [{ "name": "amount", "type": "u64" }],
+      "discriminant": { "type": "u8", "value": 0 }
+    },
+    {
+      "name": "EmitEvent",
+      "accounts": [{ "name": "pool", "isMut": false, "isSigner": true, "docs": ["The pool PDA, signing the self-CPI"] }],
+      "args": [],
+      "discriminant": { "type": "u8", "value": 1 }
+    }
+  ],
+  "types": [
+    {
+      "name": "SwapEvent",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          { "name": "eventType", "type": "u8" },
+          { "name": "amount", "type": "u64" }
+        ]
+      }
+    },
+    {
+      "name": "FlowEvent",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          { "name": "eventType", "type": "u8" },
+          { "name": "deposited", "type": "bool" }
+        ]
+      }
+    }
+  ],
+  "metadata": {
+    "address": "mnoopTCrg4p8ry25e4bcWA9XZjbNjMTfgYVGGEdRsf3",
+    "origin": "shank"
+  }
+}

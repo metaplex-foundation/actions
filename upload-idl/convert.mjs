@@ -1,6 +1,13 @@
 // Converts a Shank IDL to a Codama root node, the format the Solana Explorer
 // needs to decode a Shank program's instructions. IDLs of any other origin
 // (Anchor) are returned unchanged: the Explorer reads those natively.
+//
+// Overrides correct what a Shank IDL cannot say about the wire format. Shank
+// numbers an instruction by its position in the enum and gives it one fixed
+// argument list, so a program that dispatches on another byte, or whose
+// payload depends on a tag (self-CPI events), needs its instruction replaced
+// by one variant per shape. Overrides are data: partial Codama instruction
+// nodes laid over the converted instruction.
 
 import { defaultVisitor, rootNodeFromAnchorWithoutDefaultVisitor, typeNodeFromAnchorV00 } from '@codama/nodes-from-anchor';
 import {
@@ -10,6 +17,7 @@ import {
     camelCase,
     constantValueNode,
     createFromRoot,
+    getValidationItemsVisitor,
     visit,
     zeroableOptionTypeNode,
 } from 'codama';
@@ -119,12 +127,107 @@ function shankToCodama(idl) {
     return JSON.parse(createFromRoot(root).getJson());
 }
 
+const OVERRIDE_SECTIONS = ['instructions'];
+
+function isPlainObject(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validationErrors(content) {
+    return visit(content, getValidationItemsVisitor())
+        .filter((item) => item.level === 'error')
+        .map((item) => item.message);
+}
+
+/** A field discriminator only identifies an instruction through its argument's default value. */
+function assertFieldDiscriminators(instruction) {
+    for (const discriminator of instruction.discriminators ?? []) {
+        if (discriminator.kind !== 'fieldDiscriminatorNode') continue;
+        const argument = (instruction.arguments ?? []).find((a) => a.name === discriminator.name);
+        if (!argument) {
+            throw new Error(`instruction "${instruction.name}" has the discriminator "${discriminator.name}" but no argument of that name`);
+        }
+        if (argument.defaultValue === undefined) {
+            throw new Error(`instruction "${instruction.name}": the discriminator "${discriminator.name}" needs an argument with a default value`);
+        }
+    }
+}
+
+/**
+ * Replaces each overridden instruction, where it stands, by its variants.
+ * A variant starts from the converted instruction (accounts, docs) and
+ * overrides the properties it gives.
+ */
+function applyOverrides(content, overrides) {
+    if (!isPlainObject(overrides)) throw new Error('overrides must be a JSON object');
+    for (const section of Object.keys(overrides)) {
+        if (!OVERRIDE_SECTIONS.includes(section)) {
+            throw new Error(`unknown overrides section "${section}" (supported: ${OVERRIDE_SECTIONS.join(', ')})`);
+        }
+    }
+    const byName = overrides.instructions ?? {};
+    if (!isPlainObject(byName)) throw new Error('overrides: "instructions" must be a JSON object');
+    const overridden = Object.keys(byName);
+    if (overridden.length === 0) return { content, overridden };
+
+    const instructions = content.program.instructions ?? [];
+    const existing = instructions.map((instruction) => instruction.name);
+    const variantsOf = new Map();
+    for (const [name, variants] of Object.entries(byName)) {
+        if (!existing.includes(name)) {
+            throw new Error(`overrides: the IDL has no instruction named "${name}" (it has: ${existing.join(', ')})`);
+        }
+        if (!Array.isArray(variants) || variants.length === 0) {
+            throw new Error(`overrides: "${name}" must list at least one variant`);
+        }
+        const original = instructions.find((instruction) => instruction.name === name);
+        variantsOf.set(
+            name,
+            variants.map((variant, index) => {
+                const label = `variant ${index + 1} of "${name}"`;
+                if (!isPlainObject(variant)) throw new Error(`overrides: ${label} must be a JSON object`);
+                if ('kind' in variant && variant.kind !== original.kind) {
+                    throw new Error(`overrides: ${label} cannot change the node kind`);
+                }
+                const merged = { ...original, ...structuredClone(variant) };
+                if (typeof merged.name !== 'string' || merged.name === '') {
+                    throw new Error(`overrides: ${label} needs a name`);
+                }
+                return merged;
+            }),
+        );
+    }
+
+    const replaced = instructions.flatMap((instruction) => variantsOf.get(instruction.name) ?? [instruction]);
+    const seen = new Set();
+    for (const { name } of replaced) {
+        if (seen.has(name)) throw new Error(`overrides: more than one instruction named "${name}"`);
+        seen.add(name);
+    }
+    const result = { ...content, program: { ...content.program, instructions: replaced } };
+
+    // Whatever Codama rejects in the result and accepted before is the overrides' doing.
+    const variants = [...variantsOf.values()].flat();
+    const variantNames = variants.map((variant) => variant.name).join(', ');
+    let errors;
+    try {
+        variants.forEach(assertFieldDiscriminators);
+        const before = new Set(validationErrors(content));
+        errors = validationErrors(result).filter((message) => !before.has(message));
+    } catch (error) {
+        throw new Error(`overrides: ${variantNames}: not a valid Codama instruction (${error.message ?? error})`);
+    }
+    if (errors.length > 0) throw new Error(`overrides: ${variantNames}: ${errors.join('; ')}`);
+    return { content: result, overridden };
+}
+
 /**
  * @param {object} idl Parsed IDL.
- * @param {{ programId?: string }} [options] Program id the IDL must describe.
- * @returns {{ format: 'codama' | 'anchor', address: string, content: object }}
+ * @param {{ programId?: string, overrides?: object }} [options] Program id
+ *   the IDL must describe; overrides for a Shank IDL (see the file header).
+ * @returns {{ format: 'codama' | 'anchor', address: string, content: object, overridden: string[] }}
  */
-export function convertIdl(idl, { programId } = {}) {
+export function convertIdl(idl, { programId, overrides } = {}) {
     const address = idl?.metadata?.address ?? idl?.address;
     if (typeof address !== 'string' || address === '') {
         throw new Error('the IDL has no program address (metadata.address or address)');
@@ -133,11 +236,16 @@ export function convertIdl(idl, { programId } = {}) {
         throw new Error(`the IDL describes program ${address}, expected ${programId}`);
     }
     if (idl.metadata?.origin !== 'shank') {
-        return { format: 'anchor', address, content: idl };
+        if (overrides !== undefined) {
+            throw new Error('overrides apply only to a Shank IDL: an Anchor IDL is uploaded as it is');
+        }
+        return { format: 'anchor', address, content: idl, overridden: [] };
     }
-    const content = shankToCodama(idl);
-    if (content.program?.publicKey !== address) {
-        throw new Error(`the converted IDL has program ${content.program?.publicKey}, expected ${address}`);
+    const converted = shankToCodama(idl);
+    if (converted.program?.publicKey !== address) {
+        throw new Error(`the converted IDL has program ${converted.program?.publicKey}, expected ${address}`);
     }
-    return { format: 'codama', address, content };
+    if (overrides === undefined) return { format: 'codama', address, content: converted, overridden: [] };
+    const { content, overridden } = applyOverrides(converted, overrides);
+    return { format: 'codama', address, content, overridden };
 }
