@@ -32,7 +32,7 @@ Per-repository facts stay in the calling repository in two files:
 | `create-release.yml` | Next `release/<tag>@x.y.z` tag with the `.so` attached | program-builds artifact |
 | `deploy-program.yml` | Direct or Squads deploy per cluster, with the verified-build PDA bundled on devnet/mainnet | programs.json `deploy`, secrets |
 | `verify-program.yml` | Rebuild, compare the on-chain hash, submit the OtterSec job | programs.json `deploy`, secrets |
-| `upload-idl.yml` | Publish the IDL to the Program Metadata account the Solana Explorer reads, converting Shank IDLs to Codama | `idls/<name>.json`, programs.json `deploy`, secrets |
+| `upload-idl.yml` | Publish the IDL to the Program Metadata account the Solana Explorer reads, converting Shank IDLs to Codama | `idls/<name>.json`, programs.json `deploy`, optional `.github/idl-overrides/<name>.json`, secrets |
 
 Workflows are not nested: the caller's `main.yml` wires them together so
 every reference is a pinned commit. The job graph keeps the critical path
@@ -110,6 +110,17 @@ deployed, so the IDL describes the program that is on chain.
 - A Shank IDL is converted to a Codama root node (`upload-idl/convert.mjs`).
   The Explorer decodes any other format with Anchor discriminators, which a
   Shank program does not use. Anchor IDLs are uploaded unchanged.
+- A Shank IDL numbers an instruction by its position in the enum and gives it
+  one argument list. Where the program does something else on the wire (a
+  fixed discriminator, a self-CPI event whose payload depends on a tag byte),
+  put the correction in `.github/idl-overrides/<program>.json`: under
+  `instructions`, an instruction's Codama name maps to the variants that
+  replace it. A variant is a partial Codama `instructionNode` laid over the
+  converted instruction, so it states only what differs (`name`, `arguments`,
+  `discriminators`) and keeps the accounts. The result must pass Codama's
+  validation, and the file is read from the revision the run was dispatched
+  from, like `programs.json`. `upload-idl/fixtures/shank-events.overrides.json`
+  is an example; the summary names the instructions that were overridden.
 - `dry_run` (the default) converts the IDL, attaches it to the run and
   compares it with the chain. A run whose IDL already matches writes nothing.
 - On a `direct` cluster `DEPLOYER_KEYPAIR` writes the account. Only the
