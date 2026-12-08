@@ -276,12 +276,15 @@ def tag_exists(releases=True, type_output=True):
     """A branch named like a release tag must not skip build and test, and
     every job downstream gets the same commit. Without `releases` no ref is
     a tag to look up, so only the commit resolution is emitted."""
-    lines = []
+    # A ref is a path component of the API URL: percent-encode it (keeping
+    # the slashes of `release/...` and `feature/...`) so that a `#` or `?`
+    # in a branch name cannot cut the lookup short to another ref.
+    lines = ['          REF_PATH="$(jq -rn --arg r "$GIT_REF" \'$r | @uri | gsub("%2F"; "/")\')"']
     if releases:
         lines += [
             '          if [ "$TYPE" = release ]; then',
             '            # Only an existing tag skips build and test; a branch named like one does not.',
-            '            OBJ="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GIT_REF}" --jq \'.object.type + " " + .object.sha\')" \\',
+            '            OBJ="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${REF_PATH}" --jq \'.object.type + " " + .object.sha\')" \\',
             '              || { echo "::error::\'$GIT_REF\' is not an existing tag of this repository"; exit 1; }',
             '            read -r OBJ_TYPE SHA <<< "$OBJ"',
             '            if [ "$OBJ_TYPE" = tag ]; then',
@@ -295,7 +298,7 @@ def tag_exists(releases=True, type_output=True):
     lines += [
         '            SHA="$GITHUB_SHA"',
         '          else',
-        '            SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GIT_REF}" --jq .sha)" \\',
+        '            SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${REF_PATH}" --jq .sha)" \\',
         '              || { echo "::error::\'$GIT_REF\' is not a commit, branch or tag of this repository"; exit 1; }',
         '          fi',
     ]
