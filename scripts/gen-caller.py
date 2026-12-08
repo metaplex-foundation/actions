@@ -855,6 +855,14 @@ def main():
     for path, content in files.items():
         path.write_text(content)
         print("wrote", path.relative_to(repo))
+    if not publish:
+        # Regenerating over an earlier caller must not leave its publish and
+        # release workflows dispatchable.
+        for name in ("publish-js-client", "release-js-client", "publish-rust-client", "release-rust-client"):
+            stale = wf / f"{name}.yml"
+            if stale.exists():
+                stale.unlink()
+                print("removed", stale.relative_to(repo))
 
 
 if __name__ == "__main__":
