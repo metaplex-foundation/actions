@@ -58,15 +58,9 @@
       }
     }
   ],
-  "main_rust_client": false,
-  "rust_client_dir": "programs/token-auth-rules",
-  "rust_client_test_dir": "programs/token-auth-rules",
-  "rust_client_matrix": [
-    "programs/token-auth-rules"
-  ],
-  "rust_client_features": "--all-features",
   "publish_js": {
     "deploy_docs": true
   },
-  "actions_tag": "v2.2.6"
+  "actions_tag": "v2.2.6",
+  "rust_client": false
 }
