@@ -842,10 +842,14 @@ def main():
         upload_idl = gen_upload_idl() if SPEC.get("upload_idl") is not False else None
         if upload_idl:
             files[wf / "upload-idl.yml"] = upload_idl
-    if SPEC.get("js_client", True):
+    # `publish: false` keeps the client tests in main.yml but generates no
+    # publish or release workflows: a private repository (a security mirror)
+    # must not publish packages, and npm provenance needs a public repository.
+    publish = SPEC.get("publish", True)
+    if publish and SPEC.get("js_client", True):
         files[wf / "publish-js-client.yml"] = gen_publish_js()
         files[wf / "release-js-client.yml"] = gen_release("js")
-    if SPEC.get("rust_client", True):
+    if publish and SPEC.get("rust_client", True):
         files[wf / "publish-rust-client.yml"] = gen_publish_rust()
         files[wf / "release-rust-client.yml"] = gen_release("rust")
     for path, content in files.items():
