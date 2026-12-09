@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // node to-codama.mjs --idl <path> --out <path> [--program-id <address>] [--overrides <path>]
 // Prints `format=codama|anchor`, `zlib_bytes=<n>` (the size the IDL takes on
-// chain) and `overrides=<names>` (the instructions an overrides file
-// replaced, comma separated); fails with a workflow error annotation.
+// chain), `overrides=<names>` (the instructions an overrides file
+// replaced, comma separated) and `account_overrides=<names>` (the accounts it
+// corrected); fails with a workflow error annotation.
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
@@ -34,13 +35,14 @@ try {
     // without them would publish the IDL the overrides exist to correct.
     if (values.overrides === '') throw new Error('--overrides needs a path');
     const overrides = values.overrides !== undefined ? readJson(values.overrides) : undefined;
-    const { format, content, overridden } = convertIdl(idl, { programId: values['program-id'], overrides });
+    const { format, content, overridden, overriddenAccounts } = convertIdl(idl, { programId: values['program-id'], overrides });
     // Compact: every byte of the IDL is paid for in rent.
     const json = JSON.stringify(content);
     writeFileSync(values.out, json);
     console.log(`format=${format}`);
     console.log(`zlib_bytes=${deflateSync(json).length}`);
     console.log(`overrides=${overridden.join(',')}`);
+    console.log(`account_overrides=${overriddenAccounts.join(',')}`);
 } catch (error) {
     console.log(`::error::${String(error.message ?? error).replace(/\r?\n/g, ' ')}`);
     process.exit(1);

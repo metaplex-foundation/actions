@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { parseInstruction } from '@codama/dynamic-parsers';
+import { parseAccountData, parseInstruction } from '@codama/dynamic-parsers';
 
 import { convertIdl } from './convert.mjs';
 
@@ -217,7 +217,7 @@ test('an override for an instruction the IDL does not have is rejected', () => {
 });
 
 test('an unknown overrides section is rejected', () => {
-    assert.throws(() => convertIdl(fixture('shank-events.json'), { overrides: { accounts: {} } }), /unknown overrides section "accounts"/);
+    assert.throws(() => convertIdl(fixture('shank-events.json'), { overrides: { types: {} } }), /unknown overrides section "types" \(supported: instructions, accounts\)/);
 });
 
 test('overrides that are not an object of variant lists are rejected', () => {
@@ -319,4 +319,129 @@ test('the CLI rejects an empty overrides path instead of converting without over
     assert.equal(result.status, 1);
     assert.match(result.stdout, /^::error::--overrides needs a path$/m);
     assert.equal(existsSync(out), false);
+});
+
+// Account overrides: Shank gives no account a discriminator and cannot
+// describe data laid out after a vector.
+
+const accountOverrides = () => fixture('shank-accounts.overrides.json');
+const accountsIdl = () => fixture('shank-accounts.json');
+const accountNamed = (content, name) => content.program.accounts.find((a) => a.name === name);
+const u64 = (value) => {
+    const bytes = new Uint8Array(8);
+    new DataView(bytes.buffer).setBigUint64(0, BigInt(value), true);
+    return [...bytes];
+};
+
+test('a converted Shank account has no discriminator', () => {
+    const { content } = convertIdl(accountsIdl());
+    assert.deepEqual(content.program.accounts.map((a) => a.discriminators ?? []), [[], [], []]);
+    assert.equal(parseAccountData(content, Uint8Array.from([1, 9, ...u64(5)])), undefined);
+});
+
+test('an account override sets a field discriminator and reports the account', () => {
+    const { content, overridden, overriddenAccounts } = convertIdl(accountsIdl(), { overrides: accountOverrides() });
+    assert.deepEqual(overridden, []);
+    assert.deepEqual(overriddenAccounts, ['poolV1', 'curveV2', 'treeV1']);
+    const pool = accountNamed(content, 'poolV1');
+    assert.deepEqual(pool.discriminators, [{ kind: 'fieldDiscriminatorNode', name: 'key', offset: 0 }]);
+    const key = pool.data.fields.find((f) => f.name === 'key');
+    assert.equal(key.defaultValueStrategy, 'omitted');
+    assert.equal(key.defaultValue.variant, 'pool');
+});
+
+test("an account override lets the Explorer's parser identify and decode each account", () => {
+    const { content } = convertIdl(accountsIdl(), { overrides: accountOverrides() });
+    const pool = parseAccountData(content, Uint8Array.from([1, 9, ...u64(5), 7, 0]));
+    assert.equal(pool.path.at(-1).name, 'poolV1');
+    assert.deepEqual(pool.data, { key: { __kind: 'Pool', __discriminator: 1 }, bump: 9, amount: 5n, fee: 7 });
+
+    const curve = parseAccountData(content, Uint8Array.from([2, 2, 0, 0, 0, 1, 0, 2, 0, ...u64(55), ...u64(66)]));
+    assert.equal(curve.path.at(-1).name, 'curveV2');
+    assert.deepEqual(curve.data, { key: { __kind: 'CurveV2', __discriminator: 2 }, steps: [1, 2], params: { virtualSol: 55n, virtualTokens: 66n } });
+
+    // A u8 key field takes a number value.
+    const tree = parseAccountData(content, Uint8Array.from([3, 4]));
+    assert.equal(tree.path.at(-1).name, 'treeV1');
+    assert.deepEqual(tree.data, { key: 3, depth: 4 });
+
+    // A key no account claims stays unknown.
+    assert.equal(parseAccountData(content, Uint8Array.from([0, 4])), undefined);
+});
+
+test('appended fields change a fixed account size', () => {
+    const plain = accountNamed(convertIdl(accountsIdl()).content, 'poolV1');
+    assert.equal(plain.size, 10);
+    const { content } = convertIdl(accountsIdl(), { overrides: accountOverrides() });
+    assert.equal(accountNamed(content, 'poolV1').size, 12);
+    assert.equal(accountNamed(content, 'curveV2').size, undefined);
+    assert.equal(accountNamed(content, 'treeV1').size, 2);
+});
+
+test('accounts without an override are not changed, and instruction and account overrides combine', () => {
+    const only = { accounts: { treeV1: accountOverrides().accounts.treeV1 } };
+    const plain = convertIdl(accountsIdl()).content;
+    const { content } = convertIdl(accountsIdl(), { overrides: only });
+    assert.deepEqual(accountNamed(content, 'poolV1'), accountNamed(plain, 'poolV1'));
+    assert.deepEqual(content.program.instructions, plain.program.instructions);
+
+    const both = { ...overrides(), accounts: {} };
+    const events = convertIdl(fixture('shank-events.json'), { overrides: both });
+    assert.deepEqual(events.overridden, ['emitEvent']);
+    assert.deepEqual(events.overriddenAccounts, []);
+});
+
+test('malformed account overrides are rejected', () => {
+    const reject = (accounts, pattern) => assert.throws(() => convertIdl(accountsIdl(), { overrides: { accounts } }), pattern);
+    const good = accountOverrides().accounts;
+    reject([], /"accounts" must be a JSON object/);
+    reject({ poolV9: good.poolV1 }, /no account named "poolV9".*poolV1, curveV2, treeV1/s);
+    reject({ poolV1: [] }, /account "poolV1" must be a JSON object/);
+    reject({ poolV1: {} }, /account "poolV1" overrides nothing/);
+    reject({ poolV1: { size: 3 } }, /account "poolV1" has unknown properties size/);
+    reject({ poolV1: { discriminator: { field: 'tag', value: good.treeV1.discriminator.value } } }, /account "poolV1" has no field named "tag"/);
+    reject({ poolV1: { discriminator: { field: 'key' } } }, /discriminator value must be a Codama value node/);
+    reject({ poolV1: { discriminator: { field: 'key', value: 1 } } }, /discriminator value must be a Codama value node/);
+    reject({ poolV1: { discriminator: { ...good.poolV1.discriminator, offset: -1 } } }, /offset must be a non-negative integer/);
+    reject({ poolV1: { discriminator: { ...good.poolV1.discriminator, size: 1 } } }, /"discriminator" must be \{ field, value, offset\? \}/);
+    reject({ poolV1: { appendFields: [] } }, /"appendFields" must list at least one field/);
+    reject({ poolV1: { appendFields: [{ name: 'fee' }] } }, /structFieldTypeNode with a name/);
+    reject({ poolV1: { appendFields: [{ ...good.poolV1.appendFields[0], name: 'amount' }] } }, /already has a field named "amount"/);
+});
+
+test('a discriminator value that does not fit its field is rejected', () => {
+    const withValue = (account, value) => ({ accounts: { [account]: { discriminator: { field: 'key', value } } } });
+    const reject = (account, value, pattern) => assert.throws(() => convertIdl(accountsIdl(), { overrides: withValue(account, value) }), pattern);
+    const key = (variant) => ({ kind: 'enumValueNode', enum: { kind: 'definedTypeLinkNode', name: 'key' }, variant });
+    // Codama's validation skips these; the parser would fail on them, or match the wrong byte.
+    reject('treeV1', { kind: 'bogusValueNode' }, /account "treeV1".*must be a Codama value node/s);
+    reject('poolV1', key('nope'), /account "poolV1".*does not fit the field "key".*nope/s);
+    reject('poolV1', { kind: 'numberValueNode', number: 1 }, /account "poolV1".*does not fit the field "key"/s);
+    reject('treeV1', { kind: 'numberValueNode', number: 300 }, /account "treeV1".*does not fit the field "key".*255/s);
+    reject('treeV1', { kind: 'numberValueNode' }, /account "treeV1".*does not fit the field "key"/s);
+    reject('treeV1', { kind: 'stringValueNode', string: 'x' }, /account "treeV1".*does not fit the field "key"/s);
+});
+
+test('an account override that Codama rejects names the account', () => {
+    const bad = accountOverrides();
+    bad.accounts.curveV2.appendFields[0].type = { kind: 'definedTypeLinkNode', name: 'curveParams' };
+    assert.throws(() => convertIdl(accountsIdl(), { overrides: bad }), /account curveV2.*missing defined type named "curveParams"/s);
+});
+
+test('the account overrides are not modified', () => {
+    const input = accountOverrides();
+    const before = JSON.stringify(input);
+    convertIdl(accountsIdl(), { overrides: input });
+    assert.equal(JSON.stringify(input), before);
+});
+
+test('the CLI reports the corrected accounts', () => {
+    const out = join(mkdtempSync(join(tmpdir(), 'upload-idl-')), 'idl.json');
+    const stdout = execFileSync(
+        process.execPath,
+        [join(here, 'to-codama.mjs'), '--idl', fixturePath('shank-accounts.json'), '--overrides', fixturePath('shank-accounts.overrides.json'), '--out', out],
+        { encoding: 'utf8' },
+    );
+    assert.match(stdout, /^overrides=$/m);
+    assert.match(stdout, /^account_overrides=poolV1,curveV2,treeV1$/m);
 });

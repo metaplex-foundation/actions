@@ -1,0 +1,35 @@
+{
+  "accounts": {
+    "poolV1": {
+      "discriminator": {
+        "field": "key",
+        "value": { "kind": "enumValueNode", "enum": { "kind": "definedTypeLinkNode", "name": "key" }, "variant": "pool" }
+      },
+      "appendFields": [
+        { "kind": "structFieldTypeNode", "name": "fee", "type": { "kind": "numberTypeNode", "format": "u16", "endian": "le" } }
+      ]
+    },
+    "curveV2": {
+      "discriminator": {
+        "field": "key",
+        "value": { "kind": "enumValueNode", "enum": { "kind": "definedTypeLinkNode", "name": "key" }, "variant": "curveV2" }
+      },
+      "appendFields": [
+        {
+          "kind": "structFieldTypeNode",
+          "name": "params",
+          "type": {
+            "kind": "structTypeNode",
+            "fields": [
+              { "kind": "structFieldTypeNode", "name": "virtualSol", "type": { "kind": "numberTypeNode", "format": "u64", "endian": "le" } },
+              { "kind": "structFieldTypeNode", "name": "virtualTokens", "type": { "kind": "numberTypeNode", "format": "u64", "endian": "le" } }
+            ]
+          }
+        }
+      ]
+    },
+    "treeV1": {
+      "discriminator": { "field": "key", "value": { "kind": "numberValueNode", "number": 3 } }
+    }
+  }
+}
