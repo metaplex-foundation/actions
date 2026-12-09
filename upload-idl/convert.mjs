@@ -13,6 +13,9 @@
 // data laid out after a vector. Account overrides name the field that tags
 // each account and the fields to append (see applyAccountOverrides).
 
+import { isDeepStrictEqual } from 'node:util';
+
+import { getNodeCodec, getValueNodeVisitor } from '@codama/dynamic-codecs';
 import { defaultVisitor, rootNodeFromAnchorWithoutDefaultVisitor, typeNodeFromAnchorV00 } from '@codama/nodes-from-anchor';
 import {
     bottomUpTransformerVisitor,
@@ -21,7 +24,11 @@ import {
     camelCase,
     constantValueNode,
     createFromRoot,
+    getRecordLinkablesVisitor,
     getValidationItemsVisitor,
+    LinkableDictionary,
+    NodeStack,
+    REGISTERED_VALUE_NODE_KINDS,
     setFixedAccountSizesVisitor,
     visit,
     zeroableOptionTypeNode,
@@ -209,7 +216,41 @@ function applyInstructionOverrides(content, byName) {
 }
 
 function isValueNode(value) {
-    return isPlainObject(value) && typeof value.kind === 'string' && value.kind.endsWith('ValueNode');
+    return isPlainObject(value) && REGISTERED_VALUE_NODE_KINDS.includes(value.kind);
+}
+
+/**
+ * Codama's validation does not look inside a field's default value, and an
+ * unknown or ill-typed one only fails when a parser evaluates the
+ * discriminator. Encode each discriminator value with its field's codec, the
+ * way the parser does, and decode it back: a value that does not encode
+ * (unknown variant, out of range) or does not survive the round trip
+ * (a string or a missing number in a number field) is rejected.
+ */
+function assertDiscriminatorsEncode(root, accountNames) {
+    const linkables = new LinkableDictionary();
+    visit(root, getRecordLinkablesVisitor(linkables));
+    const program = root.program;
+    for (const name of accountNames) {
+        const account = program.accounts.find((a) => a.name === name);
+        for (const discriminator of account.discriminators ?? []) {
+            if (discriminator.kind !== 'fieldDiscriminatorNode') continue;
+            const field = account.data.fields.find((f) => f.name === discriminator.name);
+            const path = [root, program, account, account.data, field];
+            let reason;
+            try {
+                const value = visit(field.defaultValue, getValueNodeVisitor(linkables, { stack: new NodeStack(path) }));
+                const codec = getNodeCodec(path);
+                const decoded = codec.decode(codec.encode(value));
+                if (!isDeepStrictEqual(decoded, value)) reason = 'it does not encode as that type';
+            } catch (error) {
+                reason = String(error.message ?? error);
+            }
+            if (reason !== undefined) {
+                throw new Error(`overrides: account "${name}": the discriminator value does not fit the field "${field.name}" (${reason})`);
+            }
+        }
+    }
 }
 
 /**
@@ -335,6 +376,8 @@ function applyOverrides(content, overrides) {
         throw new Error(`overrides: ${subjects}: not valid Codama (${error.message ?? error})`);
     }
     if (errors.length > 0) throw new Error(`overrides: ${subjects}: ${errors.join('; ')}`);
+    const withDiscriminator = byAccount.overridden.filter((name) => overrides.accounts[name].discriminator !== undefined);
+    assertDiscriminatorsEncode(result, withDiscriminator);
     return { content: result, overridden: byInstruction.overridden, overriddenAccounts: byAccount.overridden };
 }
 

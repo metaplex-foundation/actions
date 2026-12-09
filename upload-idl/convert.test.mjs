@@ -409,6 +409,19 @@ test('malformed account overrides are rejected', () => {
     reject({ poolV1: { appendFields: [{ ...good.poolV1.appendFields[0], name: 'amount' }] } }, /already has a field named "amount"/);
 });
 
+test('a discriminator value that does not fit its field is rejected', () => {
+    const withValue = (account, value) => ({ accounts: { [account]: { discriminator: { field: 'key', value } } } });
+    const reject = (account, value, pattern) => assert.throws(() => convertIdl(accountsIdl(), { overrides: withValue(account, value) }), pattern);
+    const key = (variant) => ({ kind: 'enumValueNode', enum: { kind: 'definedTypeLinkNode', name: 'key' }, variant });
+    // Codama's validation skips these; the parser would fail on them, or match the wrong byte.
+    reject('treeV1', { kind: 'bogusValueNode' }, /account "treeV1".*must be a Codama value node/s);
+    reject('poolV1', key('nope'), /account "poolV1".*does not fit the field "key".*nope/s);
+    reject('poolV1', { kind: 'numberValueNode', number: 1 }, /account "poolV1".*does not fit the field "key"/s);
+    reject('treeV1', { kind: 'numberValueNode', number: 300 }, /account "treeV1".*does not fit the field "key".*255/s);
+    reject('treeV1', { kind: 'numberValueNode' }, /account "treeV1".*does not fit the field "key"/s);
+    reject('treeV1', { kind: 'stringValueNode', string: 'x' }, /account "treeV1".*does not fit the field "key"/s);
+});
+
 test('an account override that Codama rejects names the account', () => {
     const bad = accountOverrides();
     bad.accounts.curveV2.appendFields[0].type = { kind: 'definedTypeLinkNode', name: 'curveParams' };
