@@ -8,6 +8,10 @@
 // payload depends on a tag (self-CPI events), needs its instruction replaced
 // by one variant per shape. Overrides are data: partial Codama instruction
 // nodes laid over the converted instruction.
+//
+// Shank also never gives an account a discriminator, and cannot describe
+// data laid out after a vector. Account overrides name the field that tags
+// each account and the fields to append (see applyAccountOverrides).
 
 import { defaultVisitor, rootNodeFromAnchorWithoutDefaultVisitor, typeNodeFromAnchorV00 } from '@codama/nodes-from-anchor';
 import {
@@ -18,6 +22,7 @@ import {
     constantValueNode,
     createFromRoot,
     getValidationItemsVisitor,
+    setFixedAccountSizesVisitor,
     visit,
     zeroableOptionTypeNode,
 } from 'codama';
@@ -127,7 +132,8 @@ function shankToCodama(idl) {
     return JSON.parse(createFromRoot(root).getJson());
 }
 
-const OVERRIDE_SECTIONS = ['instructions'];
+const OVERRIDE_SECTIONS = ['instructions', 'accounts'];
+const ACCOUNT_OVERRIDE_KEYS = ['discriminator', 'appendFields'];
 
 function isPlainObject(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -158,17 +164,10 @@ function assertFieldDiscriminators(instruction) {
  * A variant starts from the converted instruction (accounts, docs) and
  * overrides the properties it gives.
  */
-function applyOverrides(content, overrides) {
-    if (!isPlainObject(overrides)) throw new Error('overrides must be a JSON object');
-    for (const section of Object.keys(overrides)) {
-        if (!OVERRIDE_SECTIONS.includes(section)) {
-            throw new Error(`unknown overrides section "${section}" (supported: ${OVERRIDE_SECTIONS.join(', ')})`);
-        }
-    }
-    const byName = overrides.instructions ?? {};
+function applyInstructionOverrides(content, byName) {
     if (!isPlainObject(byName)) throw new Error('overrides: "instructions" must be a JSON object');
     const overridden = Object.keys(byName);
-    if (overridden.length === 0) return { content, overridden };
+    if (overridden.length === 0) return { content, overridden, variants: [] };
 
     const instructions = content.program.instructions ?? [];
     const existing = instructions.map((instruction) => instruction.name);
@@ -204,28 +203,146 @@ function applyOverrides(content, overrides) {
         if (seen.has(name)) throw new Error(`overrides: more than one instruction named "${name}"`);
         seen.add(name);
     }
-    const result = { ...content, program: { ...content.program, instructions: replaced } };
+    const variants = [...variantsOf.values()].flat();
+    variants.forEach(assertFieldDiscriminators);
+    return { content: { ...content, program: { ...content.program, instructions: replaced } }, overridden, variants };
+}
+
+function isValueNode(value) {
+    return isPlainObject(value) && typeof value.kind === 'string' && value.kind.endsWith('ValueNode');
+}
+
+/**
+ * Corrects accounts a Shank IDL cannot describe. Shank never gives an account
+ * a discriminator, though most Shank programs tag their accounts with a key
+ * byte; and it cannot describe data a program lays out after a vector.
+ *
+ * - `discriminator` ({ field, value, offset? }): the account is identified by
+ *   `field` holding `value` (a Codama value node), as Codama's
+ *   setAccountDiscriminatorFromFieldVisitor does it.
+ * - `appendFields`: Codama struct fields added after the account's last field.
+ */
+function applyAccountOverrides(content, byName) {
+    if (!isPlainObject(byName)) throw new Error('overrides: "accounts" must be a JSON object');
+    const overridden = Object.keys(byName);
+    if (overridden.length === 0) return { content, overridden };
+
+    const accounts = content.program.accounts ?? [];
+    const existing = accounts.map((account) => account.name);
+    for (const [name, override] of Object.entries(byName)) {
+        const label = `account "${name}"`;
+        if (!existing.includes(name)) {
+            throw new Error(`overrides: the IDL has no account named "${name}" (it has: ${existing.join(', ')})`);
+        }
+        if (!isPlainObject(override)) throw new Error(`overrides: ${label} must be a JSON object`);
+        const keys = Object.keys(override);
+        const unknown = keys.filter((key) => !ACCOUNT_OVERRIDE_KEYS.includes(key));
+        if (unknown.length > 0) {
+            throw new Error(`overrides: ${label} has unknown properties ${unknown.join(', ')} (supported: ${ACCOUNT_OVERRIDE_KEYS.join(', ')})`);
+        }
+        if (keys.length === 0) throw new Error(`overrides: ${label} overrides nothing`);
+    }
+
+    let fixedSizeChanged = false;
+    const updated = accounts.map((original) => {
+        const override = byName[original.name];
+        if (override === undefined) return original;
+        const label = `account "${original.name}"`;
+        let account = structuredClone(original);
+        if (account.data?.kind !== 'structTypeNode') {
+            throw new Error(`overrides: ${label} has no struct data to change`);
+        }
+
+        if (override.appendFields !== undefined) {
+            const fields = override.appendFields;
+            if (!Array.isArray(fields) || fields.length === 0) {
+                throw new Error(`overrides: ${label}: "appendFields" must list at least one field`);
+            }
+            for (const field of fields) {
+                if (!isPlainObject(field) || field.kind !== 'structFieldTypeNode' || typeof field.name !== 'string') {
+                    throw new Error(`overrides: ${label}: every appended field must be a structFieldTypeNode with a name`);
+                }
+                if (account.data.fields.some((existingField) => existingField.name === field.name)) {
+                    throw new Error(`overrides: ${label} already has a field named "${field.name}"`);
+                }
+            }
+            account.data = { ...account.data, fields: [...account.data.fields, ...structuredClone(fields)] };
+            // A fixed size no longer holds: it is computed again below.
+            if (account.size !== undefined) {
+                delete account.size;
+                fixedSizeChanged = true;
+            }
+        }
+
+        if (override.discriminator !== undefined) {
+            const { field, value, offset, ...rest } = override.discriminator ?? {};
+            if (!isPlainObject(override.discriminator) || Object.keys(rest).length > 0) {
+                throw new Error(`overrides: ${label}: "discriminator" must be { field, value, offset? }`);
+            }
+            if (typeof field !== 'string' || field === '') {
+                throw new Error(`overrides: ${label}: the discriminator needs a field`);
+            }
+            if (!isValueNode(value)) {
+                throw new Error(`overrides: ${label}: the discriminator value must be a Codama value node`);
+            }
+            if (offset !== undefined && !(Number.isInteger(offset) && offset >= 0)) {
+                throw new Error(`overrides: ${label}: the discriminator offset must be a non-negative integer`);
+            }
+            const index = account.data.fields.findIndex((f) => f.name === field);
+            if (index < 0) throw new Error(`overrides: ${label} has no field named "${field}"`);
+            if ((account.discriminators ?? []).length > 0) {
+                throw new Error(`overrides: ${label} already has a discriminator`);
+            }
+            account.data.fields[index] = {
+                ...account.data.fields[index],
+                defaultValue: structuredClone(value),
+                defaultValueStrategy: 'omitted',
+            };
+            account.discriminators = [
+                { kind: 'fieldDiscriminatorNode', name: field, offset: offset ?? 0 },
+            ];
+        }
+        return account;
+    });
+
+    let result = { ...content, program: { ...content.program, accounts: updated } };
+    if (fixedSizeChanged) result = visit(result, setFixedAccountSizesVisitor());
+    return { content: result, overridden };
+}
+
+function applyOverrides(content, overrides) {
+    if (!isPlainObject(overrides)) throw new Error('overrides must be a JSON object');
+    for (const section of Object.keys(overrides)) {
+        if (!OVERRIDE_SECTIONS.includes(section)) {
+            throw new Error(`unknown overrides section "${section}" (supported: ${OVERRIDE_SECTIONS.join(', ')})`);
+        }
+    }
+    const byInstruction = applyInstructionOverrides(content, overrides.instructions ?? {});
+    const byAccount = applyAccountOverrides(byInstruction.content, overrides.accounts ?? {});
+    const result = byAccount.content;
+    if (result === content) return { content, overridden: [], overriddenAccounts: [] };
 
     // Whatever Codama rejects in the result and accepted before is the overrides' doing.
-    const variants = [...variantsOf.values()].flat();
-    const variantNames = variants.map((variant) => variant.name).join(', ');
+    const subjects = [
+        ...byInstruction.variants.map((variant) => variant.name),
+        ...byAccount.overridden.map((name) => `account ${name}`),
+    ].join(', ');
     let errors;
     try {
-        variants.forEach(assertFieldDiscriminators);
         const before = new Set(validationErrors(content));
         errors = validationErrors(result).filter((message) => !before.has(message));
     } catch (error) {
-        throw new Error(`overrides: ${variantNames}: not a valid Codama instruction (${error.message ?? error})`);
+        throw new Error(`overrides: ${subjects}: not valid Codama (${error.message ?? error})`);
     }
-    if (errors.length > 0) throw new Error(`overrides: ${variantNames}: ${errors.join('; ')}`);
-    return { content: result, overridden };
+    if (errors.length > 0) throw new Error(`overrides: ${subjects}: ${errors.join('; ')}`);
+    return { content: result, overridden: byInstruction.overridden, overriddenAccounts: byAccount.overridden };
 }
 
 /**
  * @param {object} idl Parsed IDL.
  * @param {{ programId?: string, overrides?: object }} [options] Program id
  *   the IDL must describe; overrides for a Shank IDL (see the file header).
- * @returns {{ format: 'codama' | 'anchor', address: string, content: object, overridden: string[] }}
+ * @returns {{ format: 'codama' | 'anchor', address: string, content: object, overridden: string[], overriddenAccounts: string[] }}
  */
 export function convertIdl(idl, { programId, overrides } = {}) {
     const address = idl?.metadata?.address ?? idl?.address;
@@ -239,13 +356,13 @@ export function convertIdl(idl, { programId, overrides } = {}) {
         if (overrides !== undefined) {
             throw new Error('overrides apply only to a Shank IDL: an Anchor IDL is uploaded as it is');
         }
-        return { format: 'anchor', address, content: idl, overridden: [] };
+        return { format: 'anchor', address, content: idl, overridden: [], overriddenAccounts: [] };
     }
     const converted = shankToCodama(idl);
     if (converted.program?.publicKey !== address) {
         throw new Error(`the converted IDL has program ${converted.program?.publicKey}, expected ${address}`);
     }
-    if (overrides === undefined) return { format: 'codama', address, content: converted, overridden: [] };
-    const { content, overridden } = applyOverrides(converted, overrides);
-    return { format: 'codama', address, content, overridden };
+    if (overrides === undefined) return { format: 'codama', address, content: converted, overridden: [], overriddenAccounts: [] };
+    const { content, overridden, overriddenAccounts } = applyOverrides(converted, overrides);
+    return { format: 'codama', address, content, overridden, overriddenAccounts };
 }

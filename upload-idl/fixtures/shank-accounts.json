@@ -1,0 +1,58 @@
+{
+  "version": "0.1.0",
+  "name": "mpl_pools",
+  "instructions": [
+    {
+      "name": "Swap",
+      "accounts": [],
+      "args": [],
+      "discriminant": { "type": "u8", "value": 0 }
+    }
+  ],
+  "accounts": [
+    {
+      "name": "PoolV1",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          { "name": "key", "type": { "defined": "Key" } },
+          { "name": "bump", "type": "u8" },
+          { "name": "amount", "type": "u64" }
+        ]
+      }
+    },
+    {
+      "name": "CurveV2",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          { "name": "key", "type": { "defined": "Key" } },
+          { "name": "steps", "type": { "vec": "u16" } }
+        ]
+      }
+    },
+    {
+      "name": "TreeV1",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          { "name": "key", "type": "u8" },
+          { "name": "depth", "type": "u8" }
+        ]
+      }
+    }
+  ],
+  "types": [
+    {
+      "name": "Key",
+      "type": {
+        "kind": "enum",
+        "variants": [{ "name": "Uninitialized" }, { "name": "Pool" }, { "name": "CurveV2" }, { "name": "Tree" }]
+      }
+    }
+  ],
+  "metadata": {
+    "address": "mnoopTCrg4p8ry25e4bcWA9XZjbNjMTfgYVGGEdRsf3",
+    "origin": "shank"
+  }
+}

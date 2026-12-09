@@ -121,6 +121,14 @@ deployed, so the IDL describes the program that is on chain.
   validation, and the file is read from the revision the run was dispatched
   from, like `programs.json`. `upload-idl/fixtures/shank-events.overrides.json`
   is an example; the summary names the instructions that were overridden.
+- Shank gives no account a discriminator, so without one the Explorer cannot
+  tell which account it is looking at, and Shank cannot describe data a
+  program lays out after a vector. Under `accounts` in the same file, an
+  account's Codama name maps to `discriminator` (`{ field, value, offset? }`:
+  the field that tags the account and its Codama value node, such as an
+  `enumValueNode` of the program's `Key` enum) and `appendFields` (Codama
+  struct fields added after the last field). The summary names the accounts
+  corrected. `upload-idl/fixtures/shank-accounts.overrides.json` is an example.
 - `dry_run` (the default) converts the IDL, attaches it to the run and
   compares it with the chain. A run whose IDL already matches writes nothing.
 - On a `direct` cluster `DEPLOYER_KEYPAIR` writes the account. Only the

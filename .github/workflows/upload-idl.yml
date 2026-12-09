@@ -233,7 +233,7 @@ jobs:
             ARGS+=(--overrides "$OVERRIDES")
           fi
           node .mpl-actions/upload-idl/to-codama.mjs "${ARGS[@]}" | tee "$RUNNER_TEMP/upload-idl/convert.log"
-          grep -E '^(format|zlib_bytes|overrides)=' "$RUNNER_TEMP/upload-idl/convert.log" >> "$GITHUB_OUTPUT"
+          grep -E '^(format|zlib_bytes|overrides|account_overrides)=' "$RUNNER_TEMP/upload-idl/convert.log" >> "$GITHUB_OUTPUT"
           echo "file=$FILE" >> "$GITHUB_OUTPUT"
 
       - name: Upload the converted IDL
@@ -381,6 +381,7 @@ jobs:
           FORMAT: ${{ steps.convert.outputs.format }}
           ZLIB_BYTES: ${{ steps.convert.outputs.zlib_bytes }}
           OVERRIDES: ${{ steps.convert.outputs.overrides }}
+          ACCOUNT_OVERRIDES: ${{ steps.convert.outputs.account_overrides }}
           EXISTS: ${{ steps.compare.outputs.exists }}
           CHANGED: ${{ steps.compare.outputs.changed }}
           RENT_SOL: ${{ steps.compare.outputs.rent_sol }}
@@ -398,6 +399,9 @@ jobs:
             echo "| Uploaded as | ${FORMAT:-unknown}${ZLIB_BYTES:+, $ZLIB_BYTES bytes compressed} |"
             if [ -n "${OVERRIDES:-}" ]; then
               echo "| Overridden instructions | \`${OVERRIDES//,/\`, \`}\` (\`.github/idl-overrides/$PROGRAM.json\`) |"
+            fi
+            if [ -n "${ACCOUNT_OVERRIDES:-}" ]; then
+              echo "| Corrected accounts | \`${ACCOUNT_OVERRIDES//,/\`, \`}\` (\`.github/idl-overrides/$PROGRAM.json\`) |"
             fi
             echo "| Rent | ${RENT_SOL:+about $RENT_SOL SOL} |"
             echo "| On chain before this run | $([ "${EXISTS:-}" = "true" ] && echo "an IDL" || echo "no IDL")$([ "${CHANGED:-}" = "false" ] && echo ", identical") |"
