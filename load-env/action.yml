@@ -20,6 +20,7 @@ description: |
     DEPLOY_SOLANA_VERSION       Solana/Agave CLI used by deploy and verify (defaults to SOLANA_VERSION)
     ANCHOR_VERSION              anchor-cli version, when IDL generation needs it
     SBF_TOOLS_VERSION           platform-tools version passed to cargo build-sbf/test-sbf (e.g. v1.53)
+    SBF_ARCH                    --arch passed to cargo build-sbf for `sbf` builds (e.g. v3); unset uses the tool's default
     SOLANA_VERIFY_VERSION       solana-verify version
     SOLANA_VERIFY_BUILD_VERSION Solana version that selects the verifiable-build image (defaults to SOLANA_VERSION)
     SOLANA_VERIFY_RUST_VERSION  host Rust toolchain needed to `cargo install solana-verify` (defaults to RUST_VERSION)
@@ -53,7 +54,7 @@ runs:
       run: |
         set -euo pipefail
 
-        KNOWN="CARGO_TERM_COLOR NODE_VERSION RUST_VERSION IDL_RUST_VERSION SOLANA_VERSION DEPLOY_SOLANA_VERSION ANCHOR_VERSION SBF_TOOLS_VERSION SOLANA_VERIFY_VERSION SOLANA_VERIFY_BUILD_VERSION SOLANA_VERIFY_RUST_VERSION RUST_CLIENT_RUST_VERSION RUST_CLIENT_SOLANA_VERSION COMMIT_USER_NAME COMMIT_USER_EMAIL PROGRAMS"
+        KNOWN="CARGO_TERM_COLOR NODE_VERSION RUST_VERSION IDL_RUST_VERSION SOLANA_VERSION DEPLOY_SOLANA_VERSION ANCHOR_VERSION SBF_TOOLS_VERSION SBF_ARCH SOLANA_VERIFY_VERSION SOLANA_VERIFY_BUILD_VERSION SOLANA_VERIFY_RUST_VERSION RUST_CLIENT_RUST_VERSION RUST_CLIENT_SOLANA_VERSION COMMIT_USER_NAME COMMIT_USER_EMAIL PROGRAMS"
 
         if [ ! -f "$ENV_FILE" ]; then
           echo "::error::$ENV_FILE not found"

@@ -10,7 +10,13 @@ name: Build programs
 #   verified (default)  solana-verify against a digest-pinned image chosen by
 #                       SOLANA_VERIFY_BUILD_VERSION (falls back to SOLANA_VERSION)
 #   sbf                 cargo build-sbf on the host toolchain, honouring
-#                       SBF_TOOLS_VERSION when set
+#                       SBF_TOOLS_VERSION and SBF_ARCH when set
+#
+# Every program's SBPF bytecode version is reported in the job summary, with a
+# warning for anything older than v3: since SIMD-0500 the runtime refuses to
+# deploy or upgrade v0, v1 and v2 programs. Verified builds get v3 from images
+# 4.3.2 and later; sbf builds from cargo-build-sbf 4.3 and later (or SBF_ARCH=v3
+# with 4.2, see the sbf_tools_version input).
 
 on:
   workflow_call:
@@ -35,6 +41,15 @@ on:
         type: boolean
         required: false
         default: true
+      sbf_tools_version:
+        description: |
+          When set, install solana-cargo-build-sbf and solana-cargo-test-sbf at
+          this crate version in front of the Solana CLI's copies (e.g. 4.5.0),
+          for `sbf` programs whose SOLANA_VERSION ships a cargo-build-sbf too
+          old to build SBPFv3.
+        type: string
+        required: false
+        default: ""
     outputs:
       artifact:
         description: Name of the uploaded program-builds artifact
@@ -140,6 +155,13 @@ jobs:
           version: ${{ env.SOLANA_VERSION }}
           cache: ${{ inputs.cache }}
 
+      - name: Install SBF build tools
+        if: inputs.sbf_tools_version != '' && steps.plan.outputs.sbf == 'true'
+        uses: ./.mpl-actions/install-sbf-tools
+        with:
+          version: ${{ inputs.sbf_tools_version }}
+          cache: ${{ inputs.cache }}
+
       - name: Cache program dependencies
         if: inputs.cache
         uses: ./.mpl-actions/cache-programs
@@ -183,6 +205,9 @@ jobs:
                 if [ -n "${SBF_TOOLS_VERSION:-}" ]; then
                   args+=(--tools-version "$SBF_TOOLS_VERSION")
                 fi
+                if [ -n "${SBF_ARCH:-}" ]; then
+                  args+=(--arch "$SBF_ARCH")
+                fi
                 "${args[@]}"
                 ;;
               *)
@@ -192,6 +217,30 @@ jobs:
             esac
             test -f "programs/.bin/${library}.so" || { echo "::error::expected programs/.bin/${library}.so after building ${name}"; exit 1; }
             echo "::endgroup::"
+          done
+
+      - name: Report SBPF bytecode versions
+        shell: bash
+        env:
+          PROGRAMS_JSON: .mpl-caller/.github/programs.json
+        run: |
+          set -euo pipefail
+          {
+            echo "### SBPF bytecode versions"
+            echo
+            echo "| Program | Build | Bytecode |"
+            echo "|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          jq -c '.programs[]' "$PROGRAMS_JSON" | while read -r entry; do
+            name="$(jq -r '.name' <<< "$entry")"
+            library="$(jq -r --arg d "${name//-/_}_program" '.library // $d' <<< "$entry")"
+            mode="$(jq -r '.build // "verified"' <<< "$entry")"
+            version="$(bash .mpl-actions/scripts/sbpf-version.sh "programs/.bin/${library}.so")"
+            echo "| ${name} | ${mode} | v${version} |" >> "$GITHUB_STEP_SUMMARY"
+            echo "${name}: SBPFv${version}"
+            if [ "$version" != "3" ]; then
+              echo "::warning title=Not SBPFv3::${name} built as SBPFv${version}. The runtime refuses to deploy or upgrade it (SIMD-0500). Pin SOLANA_VERIFY_BUILD_VERSION to 4.3.2+ (verified) or build with cargo-build-sbf 4.3+ (sbf)."
+            fi
           done
 
       - name: Dump external programs

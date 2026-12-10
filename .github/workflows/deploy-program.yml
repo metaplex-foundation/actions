@@ -289,7 +289,22 @@ jobs:
         shell: bash
         env:
           BINARY: ${{ steps.plan.outputs.binary }}
-        run: test -f "$BINARY" || { echo "::error::$BINARY not found"; exit 1; }
+        run: |
+          set -euo pipefail
+          test -f "$BINARY" || { echo "::error::$BINARY not found"; exit 1; }
+          # SIMD-0500: the runtime refuses to deploy, upgrade or finalize
+          # SBPF v0, v1 and v2 programs. Fail here, before a buffer is paid for
+          # or a Squads proposal is opened that could never execute.
+          version="$(bash .mpl-actions/scripts/sbpf-version.sh "$BINARY" --require-v3)"
+          echo "$(basename "$BINARY") is SBPFv${version}"
+          # Solana CLIs before 4.x check the ELF client-side and refuse v3
+          # ("Detected sbpf_version required by the executable which are not
+          # enabled" on 2.3.5 and 3.1.14; 4.4.2 deploys it).
+          cli="$(solana --version | awk '{print $2}')"
+          if [ "${cli%%.*}" -lt 4 ]; then
+            echo "::error title=Solana CLI too old for SBPFv3::solana-cli $cli cannot deploy SBPFv3 programs. Set DEPLOY_SOLANA_VERSION to 4.4.2 or later in .github/.env."
+            exit 1
+          fi
 
       - name: Write signer files
         if: ${{ !inputs.dry_run }}

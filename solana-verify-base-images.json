@@ -1,6 +1,8 @@
 {
   "$comment": "Maps Solana versions to digest-pinned solana-verifiable-build images. Consumed by the verified-build and verify-program composite actions when a caller passes `solana-version` without an explicit `base-image`. Adding a new entry requires verifying the digest against the official solanafoundation/solana-verifiable-build registry: `docker buildx imagetools inspect solanafoundation/solana-verifiable-build:<TAG> --format '{{ .Manifest.Digest }}'`. Keep this file sorted by Solana version (newest first).",
   "images": {
+    "4.4.2": "solanafoundation/solana-verifiable-build@sha256:06efdbb110abe38f76b89e0a41ed0605884f854396ae8fafce5ec85cd7603996",
+    "4.3.2": "solanafoundation/solana-verifiable-build@sha256:c4af3f46594d74759cf6bb0cc0565ec46a1b6abd66272a5bc969601947df4a3a",
     "3.1.14": "solanafoundation/solana-verifiable-build@sha256:f6b78c98ddb1774af9cf1b5ca00ccff4dac002eded106b4d44560c2c6be4188d",
     "2.3.5": "solanafoundation/solana-verifiable-build@sha256:c4d81ef3f4d540706988bca249ca8d827ab4c96c567f92c49d0d4a9a7a9337de",
     "2.2.1": "solanafoundation/solana-verifiable-build@sha256:a20e03cbd0b96bf3d4084e956cf6d7b47389c7a35508628a82296c3376518be9",
