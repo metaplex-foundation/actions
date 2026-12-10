@@ -142,6 +142,7 @@ def gen_main():
     out.append(job("build_programs", "Programs", "build-programs", needs="changes",
                    cond=f"needs.changes.outputs.{build_filter} == 'true'", perms=["contents: read"],
                    with_pairs=[("apt_packages", s.get("build_apt_packages", "")),
+                               ("sbf_tools_version", s.get("sbf_tools_version", "")),
                                ("runner", runner("build_programs", main=True))]))
     out.append(job("test_programs", "Programs", "test-programs", needs="changes",
                    cond="needs.changes.outputs.programs == 'true'", perms=["contents: read"],
@@ -358,6 +359,7 @@ def gen_publish_js():
                    cond="needs.check_tag.outputs.type == 'ref'", perms=["contents: read"],
                    with_pairs=[("git_ref", SHA),
                                ("apt_packages", s.get("build_apt_packages", "")),
+                               ("sbf_tools_version", s.get("sbf_tools_version", "")),
                                ("runner", s.get("runners", {}).get("build_programs", ""))]))
     out.append(job("test_js", "JS client", "test-js-client", needs=["check_tag", "build_programs"],
                    cond="needs.check_tag.outputs.type == 'ref'", perms=["contents: read"],
@@ -417,6 +419,7 @@ def gen_publish_rust():
     ]
     out.append(job("build_programs", "Programs", "build-programs", perms=["contents: read"],
                    with_pairs=[("apt_packages", s.get("build_apt_packages", "")),
+                               ("sbf_tools_version", s.get("sbf_tools_version", "")),
                                ("runner", s.get("runners", {}).get("build_programs", ""))]))
     out.append(job("test_rust_client", "Rust client", "test-rust-client", needs="build_programs",
                    perms=["contents: read"], with_pairs=rust_client_opts()))
@@ -490,6 +493,7 @@ def test_jobs_for_release(git_ref_expr, program_expr):
     jobs.append(job("build_programs", "Programs", "build-programs", needs="check_tag", cond=cond,
                     perms=["contents: read"],
                     with_pairs=[("git_ref", git_ref_expr), ("apt_packages", s.get("build_apt_packages", "")),
+                                ("sbf_tools_version", s.get("sbf_tools_version", "")),
                                 ("runner", s.get("runners", {}).get("build_programs", ""))]))
     needs = ["check_tag", "build_programs"]
     jobs.append(job("test_programs", "Programs", "test-programs", needs=needs, cond=cond, perms=["contents: read"],
