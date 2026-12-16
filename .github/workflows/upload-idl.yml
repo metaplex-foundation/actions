@@ -91,16 +91,29 @@ jobs:
         env:
           URL: ${{ secrets.RPC_URL }}
         run: |
-          # parts[0] is the host, with any user:password@. The other parts are
-          # path segments and query names and values; a key is 16 characters
-          # or more, so short path names such as /mainnet stay readable.
-          IFS='/?&=#' read -ra parts <<< "${URL#*://}"
-          if [[ "${parts[0]-}" == *@* ]]; then
-            echo "::add-mask::${parts[0]%@*}"
+          # A workflow command decodes %25, %0D and %0A in its value, so mask
+          # encodes %. URL parsers drop tabs and line breaks, so the URL drops
+          # them too: no CR or LF reaches mask, and a key split by one still
+          # matches the URL a tool prints.
+          mask() {
+            echo "::add-mask::${1//%/%25}"
+          }
+          url="${URL//[$'\t\r\n']/}"
+          rest="${url#*://}"
+          # The authority runs to the first /, ? or #. Any user:password before
+          # its @ is masked whole, as written, since the split below would cut a
+          # password that contains & or =.
+          authority="${rest%%[/?#]*}"
+          if [[ "$authority" == *@* ]]; then
+            mask "${authority%@*}"
           fi
-          for part in "${parts[@]:1}"; do
+          # The rest splits into path segments and query names and values. A key
+          # is 16 characters or more, so short path names such as /mainnet stay
+          # readable.
+          IFS='/?&=#' read -ra parts <<< "${rest#"$authority"}"
+          for part in "${parts[@]}"; do
             if [ "${#part}" -ge 16 ]; then
-              echo "::add-mask::$part"
+              mask "$part"
             fi
           done
       - name: Git checkout
