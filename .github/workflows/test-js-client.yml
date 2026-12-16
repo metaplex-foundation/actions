@@ -57,6 +57,26 @@ jobs:
         # "default" resolves to NODE_VERSION from .github/.env once it is loaded.
         node: ${{ fromJson(inputs.node_matrix || '["default"]') }}
     steps:
+      # GitHub masks a secret only where its exact value appears. A client
+      # that prints the DAS RPC URL in another form (a WebSocket URL, an
+      # error message) would show its key, so the key itself is masked first.
+      - name: Mask the RPC URL's key
+        shell: bash
+        env:
+          URL: ${{ secrets.READ_API_RPC_DEVNET }}
+        run: |
+          # parts[0] is the host, with any user:password@. The other parts are
+          # path segments and query names and values; a key is 16 characters
+          # or more, so short path names such as /mainnet stay readable.
+          IFS='/?&=#' read -ra parts <<< "${URL#*://}"
+          if [[ "${parts[0]-}" == *@* ]]; then
+            echo "::add-mask::${parts[0]%@*}"
+          fi
+          for part in "${parts[@]:1}"; do
+            if [ "${#part}" -ge 16 ]; then
+              echo "::add-mask::$part"
+            fi
+          done
       - name: Git checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
