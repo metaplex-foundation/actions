@@ -373,7 +373,10 @@ runs:
         if [ -n "${KEYPAIR_ABS}" ]; then
           ARGS+=(--keypair "${KEYPAIR_ABS}")
         fi
-        "${ARGS[@]}"
+        # The command prints its settings, with a WebSocket URL it derives
+        # from the RPC URL. GitHub masks only the secret's exact value, so
+        # that line would show the URL's key. Errors still go to stderr.
+        "${ARGS[@]}" > /dev/null
       shell: bash
 
     - name: Upload verified-build PDA
