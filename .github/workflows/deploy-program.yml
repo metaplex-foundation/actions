@@ -90,9 +90,9 @@ jobs:
       # Download release assets and move the <program>-<cluster> tag.
       contents: write
     steps:
-      # GitHub masks a secret only where its exact value appears. The Solana
-      # CLI prints the WebSocket URL it derives from the RPC URL, which holds
-      # the same key in another form, so the key itself is masked first.
+      # GitHub masks a secret only where its exact value appears. A tool
+      # that prints the RPC URL in another form (a WebSocket URL, an error
+      # message) would show its key, so the key itself is masked first.
       - name: Mask the RPC URL's key
         shell: bash
         env:
