@@ -72,11 +72,8 @@ jobs:
   publish:
     name: Publish
     runs-on: ubuntu-latest
-    # npm's trusted publisher matches the repository, the calling workflow's
-    # file name and the environment, never the branch. An environment that
-    # only the release branch may deploy to, named here and on npm, keeps a
-    # copy of the caller on another branch from publishing. Empty runs the
-    # job in no environment.
+    # Limits publishing to the environment's branches; see "Publishing JS
+    # clients" in the README. Empty runs the job in no environment.
     environment: ${{ inputs.environment }}
     permissions:
       contents: write
