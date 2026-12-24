@@ -155,6 +155,23 @@ same pinned Solana library and tested against vectors from the official SDK
 1.x: that is what the Explorer parses. Run the tests with
 `npm ci && npm test` in `upload-idl/`.
 
+### Publishing JS clients
+
+`publish-js-client.yml` publishes with npm trusted publishing, so the calling
+repository holds no npm token. npm matches a publish against the repository,
+the calling workflow's file name and, if the trusted publisher names one, a
+GitHub environment. It does not check the branch. Without an environment, a
+copy of the caller on any branch can publish.
+
+To limit publishing to one branch:
+
+1. Create an environment in the calling repository and limit its deployment
+   branches to the release branch. Use "Selected branches and tags".
+   "Protected branches only" lets every branch deploy in a repository that has
+   no classic branch protection rule.
+2. Pass the environment's name as `environment`.
+3. Name the same environment in the package's trusted publisher on npm.
+
 ### Pinning and upgrades
 
 Consumers reference a full commit SHA with the release tag in a trailing
