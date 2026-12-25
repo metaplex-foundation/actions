@@ -48,6 +48,11 @@ on:
         type: boolean
         required: false
         default: true
+      environment:
+        description: GitHub environment for the publish job; name the same environment in the npm trusted publisher
+        type: string
+        required: false
+        default: ""
     secrets:
       VERCEL_TOKEN:
         required: false
@@ -67,6 +72,9 @@ jobs:
   publish:
     name: Publish
     runs-on: ubuntu-latest
+    # Limits publishing to the environment's branches; see "Publishing JS
+    # clients" in the README. Empty runs the job in no environment.
+    environment: ${{ inputs.environment }}
     permissions:
       contents: write
       pull-requests: write
@@ -188,7 +196,9 @@ jobs:
             local published local_integrity current
             published="$(npm view "${NAME}@${VERSION}" dist.integrity 2>/dev/null)" || return 1
             [ -n "$published" ] || return 1
-            local_integrity="$(npm pack --dry-run --json 2>/dev/null | jq -r '.[0].integrity')"
+            # A prepack script runs in the foreground by default, and what it
+            # prints would come before the JSON.
+            local_integrity="$(npm pack --dry-run --json --foreground-scripts=false 2>/dev/null | jq -r '.[0].integrity')"
             if [ "$published" != "$local_integrity" ]; then
               echo "::error::${NAME}@${VERSION} is already on npm with different content (registry ${published}, this build ${local_integrity}); bump from the published source or pick another version"
               exit 1
